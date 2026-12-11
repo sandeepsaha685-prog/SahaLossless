@@ -1,3 +1,5 @@
+const { parseFlacHeader } = require("../lib/flac");
+
 const ALLOWED_LICENSES = [
   "creativecommons.org/publicdomain/zero/",
   "creativecommons.org/publicdomain/mark/",
@@ -9,7 +11,6 @@ const ALLOWED_LICENSES = [
 const decodeText = (value) => {
   if (Array.isArray(value)) return value.map(decodeText);
   if (typeof value !== "string") return value;
-
   if (!/[ÃÂâ€]/.test(value)) return value;
 
   const decoded = Buffer.from(value, "latin1").toString("utf8");
@@ -21,6 +22,28 @@ const getText = (value) => {
   if (typeof value === "string") return decodeText(value);
   return "";
 };
+
+async function getFlacInfo(url) {
+  try {
+    const response = await fetch(url, {
+      headers: { Range: "bytes=0-65535" },
+      signal: AbortSignal.timeout(8000)
+    });
+
+    if (response.status !== 206) {
+      await response.body?.cancel();
+      return null;
+    }
+
+    const buffer = Buffer.from(await response.arrayBuffer());
+
+    if (buffer.length > 65536) return null;
+
+    return parseFlacHeader(buffer);
+  } catch {
+    return null;
+  }
+}
 
 module.exports = async (req, res) => {
   try {
@@ -63,7 +86,6 @@ module.exports = async (req, res) => {
 
           const data = await response.json();
           const meta = data.metadata || {};
-
           const licenseURL = String(meta.licenseurl || "").toLowerCase();
 
           const permitted = ALLOWED_LICENSES.some(
@@ -81,18 +103,33 @@ module.exports = async (req, res) => {
 
           if (!flac) return null;
 
+          const streamURL =
+            `https://archive.org/download/${encodeURIComponent(item.identifier)}/${flac.name
+              .split("/")
+              .map(encodeURIComponent)
+              .join("/")}`;
+
+          const info = await getFlacInfo(streamURL);
+
           const title = getText(meta.title || item.title) || "Unknown Title";
           const artist = getText(meta.creator || item.creator) || "Unknown Artist";
-          const rights = getText(meta.rights);
 
           return {
             id: item.identifier,
             title,
             artist,
             format: "flac",
-            audioQuality: "FLAC · source quality unverified",
+            codec: "FLAC",
+            sampleRate: info?.sampleRate ?? null,
+            bitDepth: info?.bitDepth ?? null,
+            channels: info?.channels ?? null,
+            duration: info?.duration ?? null,
+            sourceQuality: "unverified",
+            audioQuality: info
+              ? `FLAC · ${info.bitDepth}-bit / ${info.sampleRate} Hz · source unverified`
+              : "FLAC · metadata unavailable · source unverified",
             licenseURL: meta.licenseurl,
-            rights,
+            rights: getText(meta.rights),
             attribution: `${artist} — ${title} — ${meta.licenseurl}`
           };
         } catch {
