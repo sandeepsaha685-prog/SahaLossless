@@ -6,15 +6,14 @@ const ALLOWED_LICENSES = [
   "creativecommons.org/licenses/by-sa/"
 ];
 
-
 const decodeText = (value) => {
-  if (Array.isArray(value)) {
-    return value.map(decodeText);
-  }
-
+  if (Array.isArray(value)) return value.map(decodeText);
   if (typeof value !== "string") return value;
 
-  return Buffer.from(value, "latin1").toString("utf8");
+  if (!/[ÃÂâ€]/.test(value)) return value;
+
+  const decoded = Buffer.from(value, "latin1").toString("utf8");
+  return decoded.includes("\uFFFD") ? value : decoded;
 };
 
 const getText = (value) => {
@@ -91,12 +90,11 @@ module.exports = async (req, res) => {
             title,
             artist,
             format: "flac",
-            audioQuality: "LOSSLESS",
+            audioQuality: "FLAC · source quality unverified",
             licenseURL: meta.licenseurl,
             rights,
             attribution: `${artist} — ${title} — ${meta.licenseurl}`
           };
-
         } catch {
           return null;
         }
